@@ -274,3 +274,7 @@ Set `TEST_DATABASE_URL` to point the suite at a Postgres test database with the 
 | v6 | Multi-agent attribution: `source_agent`/`source_client_id`, per-machine tokens, rule-b enforcement, cross-agent consolidation skip |
 
 Per-version design rationale lives in `docs/plans/`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
