@@ -71,6 +71,19 @@ def one_line(text: str | None, limit: int) -> str:
     return _clip(text, limit)[0]
 
 
+# Characters that could end the header's "(label)" or imitate other structure.
+_HEADER_UNSAFE = str.maketrans("", "", '()[]"\\')
+
+
+def _header_part(text: str | None, limit: int) -> tuple[str, bool]:
+    """A writer agent or label for the header: ( ) [ ] " \\ removed, then clipped.
+
+    Whitespace is collapsed before and after the removal, so an empty result
+    means there is nothing to show. Returns (text, clipped).
+    """
+    return _clip(_collapse(text).translate(_HEADER_UNSAFE), limit)
+
+
 def _quoted_name(project_name: str | None) -> tuple[str, bool]:
     """The project name as a JSON string of at most NAME_MAX + 2 characters, quotes included.
 
@@ -266,8 +279,8 @@ def render_block(project_name: str, state: StateView | None,
     agent = label = ""
     c2 = c3 = False
     if state is not None:
-        agent, c2 = _clip(state.writer_agent, AGENT_MAX)
-        label, c3 = _clip(state.writer_label, LABEL_MAX)
+        agent, c2 = _header_part(state.writer_agent, AGENT_MAX)
+        label, c3 = _header_part(state.writer_label, LABEL_MAX)
     clipped = c1 or c2 or c3
 
     header = _header(name, state, agent, label)
