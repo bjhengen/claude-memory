@@ -51,7 +51,7 @@ It has run in production as the author's daily driver since early 2026, accumula
 - **Python 3.11** MCP server built on **FastMCP**, served over HTTP
 - **OpenAI `text-embedding-ada-002`** for embeddings
 - **Docker Compose** behind nginx
-- **58 MCP tools** across 14 functional modules
+- **59 MCP tools** across 14 functional modules
 
 ### Multi-agent identity (v6)
 
@@ -62,7 +62,7 @@ Authentication resolves a caller to an identity in this order:
 
 Every write tool stamps `source_agent` (e.g. `claude`, `codex`) and `source_client_id` onto the row. Shared-metadata writes are last-writer-wins; owned-content updates/retires enforce **rule-b** (an agent may only mutate its own content unless it holds `admin` scope). Cross-agent pairs are skipped by the consolidation pipeline, so two agents writing in different voices on the same topic are never silently merged.
 
-## The 58 tools
+## The 59 tools
 
 Grouped by surface (full table below):
 
@@ -70,7 +70,7 @@ Grouped by surface (full table below):
 |------|-------|
 | **Search & retrieval** | `search`, `search_lessons`, `find_context` |
 | **Lessons & patterns** | `log_lesson`, `log_pattern`, `update_lesson`, `retire_lesson`, `rate_lesson` |
-| **Projects** | `get_project`, `list_projects`, `add_project`, `update_project_state`, per-project `CLAUDE.md` storage, `merge_projects` |
+| **Projects** | `get_project`, `session_context`, `list_projects`, `add_project`, `update_project_state`, per-project `CLAUDE.md` storage, `merge_projects` |
 | **Sessions & journal** | `start_session`/`end_session`, `write_journal`/`read_journal` |
 | **Infrastructure** | `get_connectivity`, `list_machines`/`add_machine`, `add_container` |
 | **Codified context (v3)** | agent specs, spec documents, MCP server/tool registry, `suggest_agent` |
@@ -79,7 +79,7 @@ Grouped by surface (full table below):
 | **Admin & access (v6)** | `check_guardrails`, `get_permissions`, `list_clients`, `get_client_health` |
 
 <details>
-<summary><b>Full tool reference (all 58)</b></summary>
+<summary><b>Full tool reference (all 59)</b></summary>
 
 ### Search & retrieval
 | Tool | Description |
@@ -101,6 +101,7 @@ Grouped by surface (full table below):
 | Tool | Description |
 |------|-------------|
 | `get_project` | Full project context (state, files, approaches) |
+| `session_context` | Short state block for a folder; called by session-start hooks (agents normally use `get_project`) |
 | `list_projects` | List all projects |
 | `add_project` | Register a new project |
 | `update_project_state` | Update focus/blockers/next_steps |
@@ -247,7 +248,7 @@ claude-memory/
 │   ├── identity.py      v6 identity resolver (api_keys / OAuth)
 │   ├── auth.py          OAuth provider + token validation
 │   ├── consolidation/   v5 consolidation pipeline
-│   └── tools/           14 tool modules, 58 MCP tools
+│   └── tools/           14 tool modules, 59 MCP tools
 ├── tests/         pytest suite (identity, rule-b, migration, …)
 ├── deploy.sh · docker-compose.yml · Dockerfile · nginx-snippet.conf
 ```

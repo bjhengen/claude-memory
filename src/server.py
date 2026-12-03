@@ -330,6 +330,7 @@ import src.tools.mcp_registry  # noqa: E402, F401
 import src.tools.annotations  # noqa: E402, F401
 import src.tools.consolidation  # noqa: E402, F401
 import src.tools.backlog_apply  # noqa: E402, F401
+import src.tools.session_context  # noqa: E402, F401
 
 
 # ============================================

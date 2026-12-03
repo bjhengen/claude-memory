@@ -9,6 +9,7 @@ from src.helpers import resolve_project_id
 from src.identity import stamp
 from src.server import mcp
 from src.retrieval_log import log_retrieval
+from src.session_block import STATE_STALE_DAYS
 
 
 @mcp.tool()
@@ -119,7 +120,7 @@ async def get_project(name: str, ctx: Context = None) -> str:
                 f"project state last updated {state['state_age_days']} days ago — "
                 "verify against reality before relying on current_focus/next_steps"
                 if state["state_age_days"] is not None
-                and state["state_age_days"] >= 14 else None
+                and state["state_age_days"] >= STATE_STALE_DAYS else None
             ),
         } if state else None,
         "guardrails": [

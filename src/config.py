@@ -7,6 +7,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://claude:claude@localhost:5432/claude_memory")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
+# Character cap for the session_context block; never below 600. Empty means default.
+SESSION_CONTEXT_MAX_CHARS = max(int(os.getenv("SESSION_CONTEXT_MAX_CHARS") or 2000), 600)
+
 # Public host the server is served under (behind a TLS reverse proxy in production).
 # Set PUBLIC_HOST in the deployment environment, e.g. "memory.example.com".
 PUBLIC_HOST = os.getenv("PUBLIC_HOST")
