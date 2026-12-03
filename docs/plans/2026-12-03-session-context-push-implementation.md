@@ -16,7 +16,7 @@
 - **Three phases, three branches, three deploys.** Phase 1 is on `feat/session-context-push`. Phase 2 is on `feat/guardrail-lifecycle`, created from the phase 1 tip. Phase 3 is on `feat/always-load-core-tools`, created from the phase 2 tip. Building a later phase may start while an earlier deploy is still being verified, but every deploy runs from a clean checkout of main at that phase's merge commit.
 - **Controller-only steps.** Anything under a "Gate" heading is done by the controller after the owner's explicit go, never by an implementer: pushing, opening or merging a pull request, running `deploy.sh`, touching the production database, running the admin script against production, and editing any file outside this repository.
 - **Files no task may read:** `.env`, `.env.*`, `.deploy.env`, `~/.claude.json`. The hook and the admin script are only ever run by their tests, in the clean environment described next.
-- **Subprocess tests use a clean environment.** Tests that run the hook or the admin script build the child's environment from `clean_env()` in `tests/http_stub.py`, which drops every `CLAUDE_MEMORY_*` variable and sets `HOME` to a temporary directory. A case that needs a missing config file points `CLAUDE_MEMORY_CONFIG` at a path that does not exist. It never unsets the variable.
+- **Subprocess tests use a clean environment.** Tests that run the hook or the admin script build the child's environment from `clean_env()` in `tests/http_stub.py`, which drops every `CLAUDE_MEMORY_*` variable and every proxy variable (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy` in either case), and sets `HOME` to a temporary directory, so no request from a test can reach a proxy. A case that needs a missing config file points `CLAUDE_MEMORY_CONFIG` at a path that does not exist. It never unsets the variable.
 - **Guardrail tests assert only on rows they created.** Filter results by the ids the test inserted, delete those rows in `finally`, and delete leftovers by description at the start. Never assert an exact count or set that other global rows in the database would change.
 - **Public repository.** No host name, IP address, machine name, personal name, real project or folder name, or measured number goes into any tracked file, test or commit message. Use `example-api`, `example-mobile-app`, `memory.example.com` and `laptop`.
 - **Every pytest command carries an explicit `TEST_DATABASE_URL`.** Its value is `postgresql://claude:claude@localhost:5544/claude_memory_test`, the disposable database from Task 0 with the same throwaway credential CI uses. The plan writes it as `$TEST_DATABASE_URL`; export it first. Never rely on the default in `tests/conftest.py`, and never copy a default address from an existing test into a new one.
@@ -500,7 +500,7 @@ def main(argv: List[str]) -> int
 - `derive_folder` runs `git -C <cwd> rev-parse --path-format=absolute --git-common-dir` with a one second timeout. If the output is a single absolute path ending in `/.git`, the folder is the name of its parent. Older git versions echo the flag back, which this rule rejects. Otherwise, or if git fails or is absent, it is the name of `cwd`. A `cwd` that does not exist gives `None`.
 - The registration is `mcpServers[<server name>]` at the top level of the config file, using `url` and `headers["Authorization"]` exactly as stored. The config path is `$CLAUDE_MEMORY_CONFIG`, default `~/.claude.json`. The server name is `$CLAUDE_MEMORY_SERVER_NAME`, default `claude-memory`.
 - The request uses `urllib` with an opener that does not follow redirects and with the default verifying TLS context. Stock `urllib` follows a 301, 302 or 303 on a POST and keeps the `Authorization` header, so the opener must refuse them.
-- A watchdog started first thing in normal mode bounds the whole run, including name lookup and a server that accepts and never answers. It is a daemon `threading.Timer(2.0, os._exit, (0,))`. A signal alarm is not used, because its handler cannot interrupt a blocked name lookup. The timer is cancelled before anything is written to stdout, so a late firing cannot leave half a JSON object. The request's own socket timeout is 1.5 seconds.
+- A watchdog started first thing in normal mode bounds the whole run, including name lookup and a server that accepts and never answers. It is a daemon `threading.Timer(1.8, ...)` that ends the process with `os._exit(0)`. It is 1.8 seconds rather than 2.0 because the timer starts only after the interpreter has started and imported its modules, and the spec's 2-second bound is on the whole process. A signal alarm is not used, because its handler cannot interrupt a blocked name lookup. The timer and the stdout write share a lock: the watchdog takes it before exiting, and `main` takes it without blocking before writing and returns silently if the watchdog already holds it, so a late firing cannot leave half a JSON object. The request's own socket timeout is 1.5 seconds. A failed write to stdout (a closed pipe) still ends with exit status 0 and nothing on stderr.
 - `CLAUDE_MEMORY_HOOK=off` returns 0 before anything else is read.
 - `--check [DIR]` uses `DIR` or the current directory, prints one line each for the registration result, the derived folder, the fetch result and the block length, never prints the authorization value, and returns 0 on a block or an empty match and 1 on any failure.
 - The bearer is never placed in any child process's arguments or environment. The only child process is `git`.
@@ -554,13 +554,13 @@ def test_stalled_server_is_bounded(stub, run_hook, git_repo):
     stub.stall(10)
     start = time.monotonic()
     out = run_hook(cwd=git_repo)
-    assert time.monotonic() - start < 3.5 and (out.returncode, out.stdout) == (0, "")
+    assert time.monotonic() - start < 2.5 and (out.returncode, out.stdout) == (0, "")
 
 def test_trickling_server_is_bounded_by_the_watchdog(stub, run_hook, git_repo):
     stub.trickle(10)                     # the 1.5 s socket timeout never fires; only the watchdog ends this
     start = time.monotonic()
     out = run_hook(cwd=git_repo)
-    assert time.monotonic() - start < 3.5 and (out.returncode, out.stdout) == (0, "")
+    assert time.monotonic() - start < 2.5 and (out.returncode, out.stdout) == (0, "")
 
 def test_server_name_override(stub, run_hook, git_repo): ...   # registration under 'my-memory'
 
