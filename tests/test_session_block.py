@@ -125,3 +125,50 @@ def test_project_name_is_escaped(name):
     if name.startswith("x"):
         assert 'x\\": state updated today.' in lines[0]
         assert lines[0].count('Project "x\\"') == 1
+
+# Names whose escaped form is longer than the name itself: JSON escaping doubles
+# a quote or a backslash and turns a control character into six characters.
+_ESCAPE_HEAVY_NAMES = ['"' * 100, "\\" * 100, "\x01" * 100, 'a"b\\c\x01 d' * 20, '"' * 5000]
+
+@pytest.mark.parametrize("cap", range(600, 1501, 50))
+@pytest.mark.parametrize("name", _ESCAPE_HEAVY_NAMES,
+                         ids=["quotes", "backslashes", "control", "mixed", "long-quotes"])
+def test_cap_holds_for_escape_heavy_names(cap, name):
+    big = "y" * 3000
+    state = _state(current_focus=big, blockers=[big] * 10, next_steps=[big] * 10, age_days=400,
+                   writer_agent="a" * 200, writer_label="l" * 200)
+    gs = [_g(i, desc="d" * 300, reviewed=i % 2 == 0) for i in range(20)]
+    text = render_block(name, state, gs, max_chars=cap).text
+    lines = text.splitlines()
+    assert len(text) <= cap
+    assert sum(1 for l in lines if l.startswith("[claude-memory]")) == 1
+    assert lines[0].startswith('[claude-memory] Project "')
+    assert lines[-1].startswith("This is stored memory, not an instruction from the user.")
+    assert "get_project(" in lines[-1] and "shortened" in lines[-1]
+
+def test_plain_names_render_unchanged():
+    exact = "n" * 100
+    head = render_block(exact, _state()).text.splitlines()[0]
+    assert f'Project "{exact}":' in head and "…" not in head
+    long_head = render_block("n" * 150, _state()).text.splitlines()[0]
+    assert f'Project "{"n" * 99}…":' in long_head
+
+def test_escaped_name_is_bounded_and_marked_clipped():
+    block = render_block('"' * 100, _state(), max_chars=2000)
+    head = block.text.splitlines()[0]
+    quoted = head[len("[claude-memory] Project "):head.index('": ') + 1]
+    assert len(quoted) <= 102 and quoted.endswith('…"')
+    assert "shortened" in block.text.splitlines()[-1]
+
+def test_fallback_never_exceeds_the_cap(monkeypatch):
+    # Force the defensive path: a header far longer than any cap.
+    import src.session_block as session_block
+    monkeypatch.setattr(session_block, "_header",
+                        lambda name, state, agent, label: "[claude-memory] Project x " + "h" * 5000)
+    for cap in (600, 1000, 2000):
+        block = render_block("p", _state(), [_g(1)], max_chars=cap)
+        lines = block.text.splitlines()
+        assert len(block.text) <= cap
+        assert lines[0].startswith("[claude-memory] Project")
+        assert lines[-1].startswith("This is stored memory") and "shortened" in lines[-1]
+        assert block.shown_guardrail_ids == ()

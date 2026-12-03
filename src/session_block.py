@@ -71,6 +71,27 @@ def one_line(text: str | None, limit: int) -> str:
     return _clip(text, limit)[0]
 
 
+def _quoted_name(project_name: str | None) -> tuple[str, bool]:
+    """The project name as a JSON string of at most NAME_MAX + 2 characters, quotes included.
+
+    The bound applies to the escaped form, since escaping lengthens a quote, a
+    backslash or a control character. Returns (quoted name, clipped).
+    """
+    collapsed = _collapse(project_name)
+    quoted = json.dumps(collapsed, ensure_ascii=False)  # escaped: cannot close the quotes early
+    if len(quoted) <= NAME_MAX + 2:
+        return quoted, False
+    room = NAME_MAX - len(CLIP)
+    kept, used = [], 0
+    for ch in collapsed:
+        width = len(json.dumps(ch, ensure_ascii=False)) - 2
+        if used + width > room:
+            break
+        kept.append(ch)
+        used += width
+    return json.dumps("".join(kept) + CLIP, ensure_ascii=False), True
+
+
 def _age_phrase(age: int) -> str:
     if age <= 0:
         return "updated today"
@@ -229,14 +250,13 @@ def _state_section(state: StateView | None, budget: int):
 def render_block(project_name: str, state: StateView | None,
                  guardrails: Sequence[GuardrailView] = (), max_chars: int = 2000) -> Block:
     cap = max(max_chars, MIN_CAP)
-    name, c1 = _clip(project_name, NAME_MAX)
+    name, c1 = _quoted_name(project_name)
     agent = label = ""
     c2 = c3 = False
     if state is not None:
         agent, c2 = _clip(state.writer_agent, AGENT_MAX)
         label, c3 = _clip(state.writer_label, LABEL_MAX)
     clipped = c1 or c2 or c3
-    name = json.dumps(name, ensure_ascii=False)  # escaped: cannot close the quotes early
 
     header = _header(name, state, agent, label)
     # Reserve the longest closing line so the final choice can never overflow.
@@ -251,7 +271,10 @@ def render_block(project_name: str, state: StateView | None,
 
     text = "\n".join([header, *g_lines, *s_lines, _closing(name, clipped)])
     if len(text) > cap:
-        # Defensive: the budget above should make this unreachable.
-        text = "\n".join([header, _closing(name, True)])
+        # Defensive: the name bound and the budgets above make this unreachable.
+        # Keep the closing line whole and shorten the header to fit beside it.
+        closing = _closing(name, True)
+        head = one_line(header, cap - len(closing) - 1)
+        text = "\n".join([head, closing])[:cap]
         shown = []
     return Block(text=text, shown_guardrail_ids=tuple(shown))
