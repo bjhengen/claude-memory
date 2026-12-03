@@ -12,6 +12,7 @@ import os
 import pathlib
 import shlex
 import shutil
+import socket
 import ssl
 import subprocess
 import time
@@ -120,13 +121,14 @@ def proc_cwd(tmp_path):
 
 @pytest.fixture
 def run_hook(home, write_config, proc_cwd):
-    def run(cwd=None, config="ok", env=None, raw_stdin=None):
+    def run(cwd=None, config="ok", env=None, raw_stdin=None, stdout=subprocess.PIPE):
         if raw_stdin is None:
             raw_stdin = json.dumps({"session_id": "test-session", "hook_event_name": "SessionStart",
                                     "source": "startup", "cwd": str(cwd)})
         child_env = clean_env(home, CLAUDE_MEMORY_CONFIG=write_config(config), **(env or {}))
-        return subprocess.run([HOOK_PYTHON, str(HOOK)], input=raw_stdin, capture_output=True,
-                              text=True, cwd=proc_cwd, env=child_env, timeout=RUN_TIMEOUT)
+        return subprocess.run([HOOK_PYTHON, str(HOOK)], input=raw_stdin, stdout=stdout,
+                              stderr=subprocess.PIPE, text=True, cwd=proc_cwd, env=child_env,
+                              timeout=RUN_TIMEOUT)
 
     return run
 
@@ -294,7 +296,7 @@ def test_stalled_server_is_bounded(stub, run_hook, git_repo):
     stub.stall(10)
     start = time.monotonic()
     out = run_hook(cwd=git_repo)
-    assert time.monotonic() - start < 3.5 and (out.returncode, out.stdout) == (0, "")
+    assert time.monotonic() - start < 2.5 and (out.returncode, out.stdout) == (0, "")
     assert len(stub.requests) == 1
 
 
@@ -302,7 +304,36 @@ def test_trickling_server_is_bounded_by_the_watchdog(stub, run_hook, git_repo):
     stub.trickle(10)                     # the 1.5 s socket timeout never fires; only the watchdog ends this
     start = time.monotonic()
     out = run_hook(cwd=git_repo)
-    assert time.monotonic() - start < 3.5 and (out.returncode, out.stdout) == (0, "")
+    assert time.monotonic() - start < 2.5 and (out.returncode, out.stdout) == (0, "")
+    assert len(stub.requests) == 1
+
+
+def test_closed_stdout_pipe_still_exits_cleanly(stub, run_hook, git_repo):
+    # The block is fetched, then the write hits a pipe nobody is reading.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        out = run_hook(cwd=git_repo, stdout=write_end)
+    finally:
+        os.close(write_end)
+    assert (out.returncode, out.stderr) == (0, "")
+    assert len(stub.requests) == 1
+
+
+def _unused_local_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_proxy_variables_never_reach_the_child(stub, run_hook, git_repo, monkeypatch):
+    dead_proxy = f"http://127.0.0.1:{_unused_local_port()}"
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, dead_proxy)
+    stub.reply_block("[claude-memory] direct")
+    out = run_hook(cwd=git_repo)
+    assert json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"] == \
+        "[claude-memory] direct"
     assert len(stub.requests) == 1
 
 

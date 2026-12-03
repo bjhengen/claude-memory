@@ -37,7 +37,7 @@ DEFAULT_CONFIG_PATH = "~/.claude.json"
 DEFAULT_SERVER_NAME = "claude-memory"
 TOOL_NAME = "session_context"
 BLOCK_PREFIX = "[claude-memory]"   # every session block starts with this
-WATCHDOG_SECONDS = 2.0      # bounds the whole run, including name lookup
+WATCHDOG_SECONDS = 1.8      # starts after start-up and imports, so the process stays under 2 s
 SOCKET_TIMEOUT = 1.5        # bounds each connect and read
 GIT_TIMEOUT = 1.0
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -268,6 +268,30 @@ def _check(directory: Optional[str]) -> int:
     return 0
 
 
+# The watchdog and the stdout write share this lock. Whichever takes it first
+# decides how the run ends, so the watchdog can never cut the JSON short.
+_OUTPUT_LOCK = threading.Lock()
+
+
+def _watchdog_expired() -> None:
+    _OUTPUT_LOCK.acquire()
+    os._exit(0)
+
+
+def _write_stdout(data: bytes) -> None:
+    """Write straight to file descriptor 1, bypassing sys.stdout's buffer.
+
+    Nothing is left buffered, so a closed pipe cannot make the interpreter's
+    exit-time flush print an error to stderr or change the exit status.
+    """
+    view = memoryview(data)
+    while view:
+        written = os.write(1, view)
+        if written <= 0:
+            return
+        view = view[written:]
+
+
 def main(argv: List[str]) -> int:
     if os.environ.get("CLAUDE_MEMORY_HOOK", "").strip().lower() == "off":
         if argv[:1] == ["--check"]:
@@ -279,21 +303,23 @@ def main(argv: List[str]) -> int:
     # Normal mode. The watchdog bounds the whole run, including a name lookup or
     # a server that never finishes answering; a signal alarm could not interrupt
     # a blocked lookup.
-    watchdog = threading.Timer(WATCHDOG_SECONDS, os._exit, (0,))
+    watchdog = threading.Timer(WATCHDOG_SECONDS, _watchdog_expired)
     watchdog.daemon = True
     watchdog.start()
     try:
         text = _block_for_hook_input()
     except Exception:
         text = None
-    # Cancelled before any output, so a late firing cannot cut a JSON object short.
     watchdog.cancel()
     if text:
+        # cancel() cannot stop a timer that has already fired, so the lock
+        # decides: if the watchdog holds it, it owns the exit and nothing is written.
+        if not _OUTPUT_LOCK.acquire(blocking=False):
+            return 0
         output = json.dumps({"hookSpecificOutput": {
             "hookEventName": "SessionStart", "additionalContext": text}})
         try:
-            sys.stdout.write(output + "\n")
-            sys.stdout.flush()
+            _write_stdout((output + "\n").encode("ascii"))
         except Exception:
             pass
     return 0

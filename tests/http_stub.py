@@ -28,13 +28,19 @@ def _hook_python() -> str:
 HOOK_PYTHON = _hook_python()
 
 
-def clean_env(home, **extra) -> dict:
-    """A child environment with no CLAUDE_MEMORY_* variables and HOME set to ``home``.
+_PROXY_VARIABLES = {name for base in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+                    for name in (base, base.upper())}
 
-    PATH and everything else are kept, so git is still found. ``extra`` is
-    applied last, so a test can set a CLAUDE_MEMORY_* variable deliberately.
+
+def clean_env(home, **extra) -> dict:
+    """A child environment with HOME set to ``home`` and no CLAUDE_MEMORY_* or proxy variables.
+
+    Dropping the proxy variables keeps every test request on the local stub. PATH
+    and everything else are kept, so git is still found. ``extra`` is applied
+    last, so a test can set any of these deliberately.
     """
-    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_MEMORY_")}
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("CLAUDE_MEMORY_") and k not in _PROXY_VARIABLES}
     env["HOME"] = str(home)
     env.update({k: str(v) for k, v in extra.items()})
     return env
