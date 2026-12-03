@@ -337,6 +337,15 @@ def test_proxy_variables_never_reach_the_child(stub, run_hook, git_repo, monkeyp
     assert len(stub.requests) == 1
 
 
+def test_child_never_consults_system_proxy_settings(home):
+    # On macOS urllib falls back to the System Settings proxy when the environment
+    # names none; no_proxy=* in the child's environment rules that out.
+    probe = "import json, urllib.request; print(json.dumps(urllib.request.getproxies()))"
+    out = subprocess.run([HOOK_PYTHON, "-c", probe], capture_output=True, text=True,
+                         env=clean_env(home), timeout=RUN_TIMEOUT, check=True)
+    assert json.loads(out.stdout) == {"no": "*"}
+
+
 def test_server_name_override(stub, other_stub, run_hook, git_repo):
     stub.reply_block("[claude-memory] from my-memory")
     config = {"mcpServers": {"claude-memory": _entry(other_stub.url),

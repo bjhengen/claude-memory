@@ -33,14 +33,18 @@ _PROXY_VARIABLES = {name for base in ("http_proxy", "https_proxy", "all_proxy", 
 
 
 def clean_env(home, **extra) -> dict:
-    """A child environment with HOME set to ``home`` and no CLAUDE_MEMORY_* or proxy variables.
+    """A child environment with HOME set to ``home``, no CLAUDE_MEMORY_* variables, and no proxy.
 
-    Dropping the proxy variables keeps every test request on the local stub. PATH
-    and everything else are kept, so git is still found. ``extra`` is applied
-    last, so a test can set any of these deliberately.
+    Every proxy variable is dropped and then ``no_proxy`` and ``NO_PROXY`` are set
+    to ``*``. Dropping alone is not enough: on macOS, urllib falls back to the
+    System Settings proxy when the environment names none, and a no_proxy entry
+    stops that lookup and bypasses every proxy, so test requests stay on the
+    local stub. PATH and everything else are kept, so git is still found.
+    ``extra`` is applied last, so a test can set any of these deliberately.
     """
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("CLAUDE_MEMORY_") and k not in _PROXY_VARIABLES}
+    env["no_proxy"] = env["NO_PROXY"] = "*"
     env["HOME"] = str(home)
     env.update({k: str(v) for k, v in extra.items()})
     return env
