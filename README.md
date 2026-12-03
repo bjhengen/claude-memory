@@ -253,10 +253,10 @@ machine's own token. It cannot use a registration that exists only under a
 project, or an `Authorization` value written as a `${VAR}` reference.
 
 On any failure (no usable registration, a server that is down or slow, a
-non-200 reply, an error result, an empty block) it prints nothing and exits 0.
-A watchdog ends the run after 2 seconds. It does not follow redirects, it
-verifies TLS certificates, and it never prints the bearer or passes it to a
-child process.
+non-200 reply, an error result, a reply that is not a session block, an empty
+block) it prints nothing and exits 0. The whole run is bounded at 2 seconds. It
+does not follow redirects, it verifies TLS certificates, and it never prints
+the bearer or passes it to a child process.
 
 **Install.** Copy the script:
 
@@ -299,6 +299,11 @@ It prints one line each for the registration (or why it is unusable), the
 folder name it derived, the fetch result (the HTTP status, or `timeout`, `tls`
 and so on) and the block length. It never prints the bearer. It exits 0 when it
 got a block or the folder matches no project, and 1 on any failure.
+
+If `--check` shows `fetch: tls` against a server that works elsewhere, that
+Python install has no usable certificate store (the python.org installers for
+macOS ship an "Install Certificates" step), so run that step or use another
+`python3`.
 
 **Environment switches.**
 

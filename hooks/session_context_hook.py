@@ -7,7 +7,7 @@ state for the working folder and prints it as additional context.
 It reads the server's URL and Authorization header from the user-scope
 registration in ~/.claude.json, sends one session_context tool call, and prints
 the block in the SessionStart form that adds context. On any failure it prints
-nothing and exits 0. A watchdog ends the whole run after 2 seconds.
+nothing and exits 0. The whole run is bounded at 2 seconds.
 
 Runs on stock python3 3.9 or later with only the standard library.
 
