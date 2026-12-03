@@ -91,6 +91,9 @@ async def authed_client(scopes: list[str] | None = None):
         if key_id is not None:
             conn = await asyncpg.connect(url)
             try:
+                # The server logs reads under this key's client id; remove them with the key.
+                await conn.execute("DELETE FROM retrieval_log WHERE source_client_id = $1",
+                                   f"apikey:{key_id}")
                 await conn.execute("DELETE FROM api_keys WHERE id = $1", key_id)
             finally:
                 await conn.close()

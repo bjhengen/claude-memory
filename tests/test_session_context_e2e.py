@@ -1,7 +1,10 @@
 """session_context through the real HTTP server, with no initialize first."""
 
+import hashlib
+import os
 import uuid
 
+import asyncpg
 import pytest
 
 from src.instructions import INSTRUCTIONS
@@ -38,6 +41,28 @@ async def test_missing_bearer_is_refused():
         r = await client.post("/mcp", headers=bare,
                               json=rpc_call("session_context", {"folder": "x"}))
         assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_authed_client_removes_its_log_rows():
+    async with authed_client() as (client, headers, pool):
+        bearer = headers["Authorization"].removeprefix("Bearer ")
+        key_id = await pool.fetchval("SELECT id FROM api_keys WHERE api_key_hash = $1",
+                                     hashlib.sha256(bearer.encode()).hexdigest())
+        client_id = f"apikey:{key_id}"
+        r = await client.post("/mcp", headers=headers, json=rpc_call(
+            "session_context", {"folder": f"sc-e2e-none-{uuid.uuid4().hex[:8]}"}))
+        assert r.status_code == 200
+        logged = await pool.fetchval(
+            "SELECT count(*) FROM retrieval_log WHERE source_client_id = $1", client_id)
+        assert logged == 1      # the call was logged, so the check below is not vacuous
+    conn = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+    try:
+        left = await conn.fetchval(
+            "SELECT count(*) FROM retrieval_log WHERE source_client_id = $1", client_id)
+    finally:
+        await conn.close()
+    assert left == 0
 
 
 @pytest.mark.asyncio
