@@ -16,7 +16,7 @@
 - **Three phases, three branches, three deploys.** Phase 1 is on `feat/session-context-push`. Phase 2 is on `feat/guardrail-lifecycle`, created from the phase 1 tip. Phase 3 is on `feat/always-load-core-tools`, created from the phase 2 tip. Building a later phase may start while an earlier deploy is still being verified, but every deploy runs from a clean checkout of main at that phase's merge commit.
 - **Controller-only steps.** Anything under a "Gate" heading is done by the controller after the owner's explicit go, never by an implementer: pushing, opening or merging a pull request, running `deploy.sh`, touching the production database, running the admin script against production, and editing any file outside this repository.
 - **Files no task may read:** `.env`, `.env.*`, `.deploy.env`, `~/.claude.json`. The hook and the admin script are only ever run by their tests, in the clean environment described next.
-- **Subprocess tests use a clean environment.** Tests that run the hook or the admin script build the child's environment from `clean_env()` in `tests/http_stub.py`, which drops every `CLAUDE_MEMORY_*` variable and every proxy variable (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy` in either case), and sets `HOME` to a temporary directory, so no request from a test can reach a proxy. A case that needs a missing config file points `CLAUDE_MEMORY_CONFIG` at a path that does not exist. It never unsets the variable.
+- **Subprocess tests use a clean environment.** Tests that run the hook or the admin script build the child's environment from `clean_env()` in `tests/http_stub.py`, which drops every `CLAUDE_MEMORY_*` variable and every proxy variable (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy` in either case), then sets `no_proxy` and `NO_PROXY` to `*` (on macOS, urllib otherwise falls back to the System Settings proxy), and sets `HOME` to a temporary directory, so no request from a test can reach a proxy. A case that needs a missing config file points `CLAUDE_MEMORY_CONFIG` at a path that does not exist. It never unsets the variable.
 - **Guardrail tests assert only on rows they created.** Filter results by the ids the test inserted, delete those rows in `finally`, and delete leftovers by description at the start. Never assert an exact count or set that other global rows in the database would change.
 - **Public repository.** No host name, IP address, machine name, personal name, real project or folder name, or measured number goes into any tracked file, test or commit message. Use `example-api`, `example-mobile-app`, `memory.example.com` and `laptop`.
 - **Every pytest command carries an explicit `TEST_DATABASE_URL`.** Its value is `postgresql://claude:claude@localhost:5544/claude_memory_test`, the disposable database from Task 0 with the same throwaway credential CI uses. The plan writes it as `$TEST_DATABASE_URL`; export it first. Never rely on the default in `tests/conftest.py`, and never copy a default address from an existing test into a new one.
@@ -198,7 +198,10 @@ def render_block(project_name: str, state: StateView | None,
 - `one_line` collapses every run of whitespace, including line breaks, to a single space, strips the ends, and clips to `limit` with the clip mark. Every stored string goes through it: project name, focus, each blocker, each step, each guardrail description, agent and label.
 - Empty or missing focus, blockers or next steps leave their section out.
 - `max_chars` below 600 is treated as 600.
-- Three values are clipped before anything is placed: project name to 100 characters, agent to 20, label to 48 (a raw OAuth client id is 45).
+- Three values are clipped before anything is placed: project name to 100 characters, agent to 20, label to 48 (a raw OAuth client id is 45). The project name is then rendered as a JSON string literal in the header and the closing line, and it is the escaped form that is bounded (at most 102 characters, quotes included), so escaping cannot push the fixed lines past the cap. The agent and label lose the characters `( ) [ ] " \` before they are clipped, and a label that is empty afterwards counts as no label.
+- When blockers or next steps exist, focus first gets at most a third of the state space, blockers then next steps fill the rest, and any space they leave goes back to focus. With neither, focus may use the whole state space.
+- The display order is the header, `Focus:`, `Blockers:`, `Next steps:`, `Guardrails:`, the left-out line, then the closing line. The space priority above is unchanged.
+- If the header and closing line alone would exceed the cap, the header is shortened beside a whole closing line, so the block never exceeds the cap.
 - Guardrail lines are added in order while their running total stays within the smaller of half of `max_chars` and the space the header and closing line leave. The rest are dropped, not shrunk, and counted in the left-out line. `shown_guardrail_ids` lists exactly the lines included.
 
 - [ ] **Step 1: Write the failing tests**
@@ -386,7 +389,7 @@ Exactly one row is a match.
 **Interfaces:**
 - Consumes: `resolve_project_from_folder` (Task 3); `render_block`, `StateView`, `Block`, `STATE_STALE_DAYS` (Task 2); `log_retrieval(ctx, tool, items)` and `INSTRUCTIONS` (existing, Task 1).
 - Produces:
-  - `src.config.SESSION_CONTEXT_MAX_CHARS: int`, from the environment variable of the same name, default `2000`, raised to `600` if set lower. An empty value means the default. The production compose file does not pass this variable, and that is intended: production runs on the default.
+  - `src.config.SESSION_CONTEXT_MAX_CHARS: int`, from the environment variable of the same name, default `2000`, clamped to the range `600` to `8000`. An empty value or one that is not an integer means the default, so a typo cannot stop the server. The upper bound keeps the hook's output under Claude Code's 10,000-character limit. The production compose file does not pass this variable, and that is intended: production runs on the default.
   - `async def client_label(pool, client_id: str | None) -> str | None` in `src/helpers.py`. `apikey:<n>` gives that key's `COALESCE(label, client_name)`; `oauth:<id>` gives that client's `client_name`; anything unresolved, including an `apikey:` suffix that is not a number, gives the raw id; `None` gives `None`.
   - `@mcp.tool() async def session_context(folder: str, ctx: Context = None) -> str`. It returns the block text, or `""` for no match. In this phase it passes no guardrails to the renderer.
   - `tests/e2e_support.py`:
@@ -400,7 +403,7 @@ The tool's docstring says it is called by session-start hooks and that agents no
 1. Set the `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` defaults as `tests/test_identity_e2e.py` does, create a pool on `TEST_DATABASE_URL`, and wire it in: `server_module.DATABASE_URL`, `server_module._db_pool` and `oauth_provider.set_pool(pool)`.
 2. Save `mcp._session_manager`, set it to `None`, and call `fresh = mcp.streamable_http_app()`.
 3. Drive `fresh` with `_drive_lifespan`, imported from `tests/test_identity_e2e.py`, and use `httpx.ASGITransport(app=fresh)` with `base_url="http://localhost:8003"`. Any other host is refused with 421.
-4. In `finally`: restore the saved session manager, set `server_module._db_pool = None`, close the pool the helper created, and delete the `api_keys` row over a fresh connection.
+4. In `finally`: restore the saved session manager, set `server_module._db_pool = None`, close the pool the helper created, and delete the `api_keys` row and that client's `retrieval_log` rows over a fresh connection.
 
 Inside one `authed_client` block, never send a wrong bearer after a good one. Under `ASGITransport` the identity from the first request is still in context, so the second is accepted. Test a refusal with no bearer, or in a second block.
 
@@ -496,9 +499,9 @@ def main(argv: List[str]) -> int
 ```
 
 **Behaviour:**
-- Normal mode reads the hook JSON from stdin and uses its `cwd`. On success it prints exactly `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<block>"}}`. On any failure it prints nothing and returns 0.
+- Normal mode reads the hook JSON from stdin and uses its `cwd`. On success it prints exactly `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<block>"}}`. Only result text that begins with `[claude-memory]` counts as a block. Any other non-empty text, such as this codebase's `{"error": ...}` convention, is a failure with the reason `not a session block`. On any failure it prints nothing and returns 0.
 - `derive_folder` runs `git -C <cwd> rev-parse --path-format=absolute --git-common-dir` with a one second timeout. If the output is a single absolute path ending in `/.git`, the folder is the name of its parent. Older git versions echo the flag back, which this rule rejects. Otherwise, or if git fails or is absent, it is the name of `cwd`. A `cwd` that does not exist gives `None`.
-- The registration is `mcpServers[<server name>]` at the top level of the config file, using `url` and `headers["Authorization"]` exactly as stored. The config path is `$CLAUDE_MEMORY_CONFIG`, default `~/.claude.json`. The server name is `$CLAUDE_MEMORY_SERVER_NAME`, default `claude-memory`.
+- The registration is `mcpServers[<server name>]` at the top level of the config file, using `url` and `headers["Authorization"]` exactly as stored. The header name is matched in any letter case, and an exact-case `Authorization` key wins when there are several. The config path is `$CLAUDE_MEMORY_CONFIG`, default `~/.claude.json`. The server name is `$CLAUDE_MEMORY_SERVER_NAME`, default `claude-memory`.
 - The request uses `urllib` with an opener that does not follow redirects and with the default verifying TLS context. Stock `urllib` follows a 301, 302 or 303 on a POST and keeps the `Authorization` header, so the opener must refuse them.
 - A watchdog started first thing in normal mode bounds the whole run, including name lookup and a server that accepts and never answers. It is a daemon `threading.Timer(1.8, ...)` that ends the process with `os._exit(0)`. It is 1.8 seconds rather than 2.0 because the timer starts only after the interpreter has started and imported its modules, and the spec's 2-second bound is on the whole process. A signal alarm is not used, because its handler cannot interrupt a blocked name lookup. The timer and the stdout write share a lock: the watchdog takes it before exiting, and `main` takes it without blocking before writing and returns silently if the watchdog already holds it, so a late firing cannot leave half a JSON object. The request's own socket timeout is 1.5 seconds. A failed write to stdout (a closed pipe) still ends with exit status 0 and nothing on stderr.
 - `CLAUDE_MEMORY_HOOK=off` returns 0 before anything else is read.
@@ -896,8 +899,13 @@ async def test_merge_moves_guardrails(db_pool):          # admin identity; one g
 ## Task 10: Guardrails in the pushed block
 
 **Files:**
-- Modify: `src/tools/session_context.py`
-- Test: `tests/test_session_context_tool.py`
+- Modify: `src/tools/session_context.py`, `src/session_block.py`
+- Test: `tests/test_session_context_tool.py`, `tests/test_session_block.py`
+
+Two renderer fixes found in phase 1 land here, because only guardrails in the block make them reachable:
+- `written_by` and `check_type` sit inside a guardrail line's brackets and pass only through `one_line`, so a `]` in either closes the bracket early. Give them the same character removal as the header's agent and label.
+- Guardrails can shrink the state budget below about 60 characters at cap 600, and then a long blocker can crowd the focus line out. Keep the focus line, clipped if need be, whenever any state section is shown.
+- Also add the half-block assertion to `test_neither_side_starves_the_other`.
 
 **Interfaces:**
 - Consumes: `fetch_active`, `to_view` (Task 7); `render_block(..., guardrails=...)` and `Block.shown_guardrail_ids` (Task 2).
