@@ -85,6 +85,40 @@ def test_neither_side_starves_the_other():
     assert "Focus: " + "x" * 100 in block.text
     assert all(len(l) <= 200 for l in block.text.splitlines() if l.startswith("- ["))
 
+def _focus_line(text):
+    return next(l for l in text.splitlines() if l.startswith("Focus: "))
+
+@pytest.mark.parametrize("focus_len", [1000, 1400, 1800])
+def test_long_focus_leaves_room_for_blockers_and_steps(focus_len):
+    blockers = [f"{n}" + "b" * 149 for n in range(3)]
+    steps = [f"{n}" + "s" * 119 for n in range(5)]
+    state = _state(current_focus="f" * focus_len, blockers=blockers, next_steps=steps)
+    lines = render_block("example-api", state, max_chars=2000).text.splitlines()
+    assert all(f"- {b}" in lines for b in blockers)
+    assert all(f"{n}. {s}" in lines for n, s in enumerate(steps, 1))
+    assert _focus_line("\n".join(lines)).endswith("…")
+
+def test_focus_gets_back_what_the_lists_leave():
+    state = _state(current_focus="x" * 5000, blockers=[], next_steps=["Re-run the load test."])
+    text = render_block("p", state, max_chars=2000).text
+    assert "1. Re-run the load test." in text.splitlines()
+    assert len(_focus_line(text)) > 2000 // 3
+
+def test_short_focus_reserves_only_what_it_uses():
+    steps = [f"{n:02d}" + "s" * 118 for n in range(12)]
+    state = _state(current_focus="Short focus.", blockers=[], next_steps=steps)
+    text = render_block("p", state, max_chars=2000).text
+    assert "Focus: Short focus." in text.splitlines()
+    assert all(f"{n}. {s}" in text.splitlines() for n, s in enumerate(steps, 1))
+    assert "shortened" not in text
+
+@pytest.mark.parametrize("blockers", [[], ["  ", "\n\t"]])
+def test_focus_alone_may_use_the_whole_state_space(blockers):
+    state = _state(current_focus="x" * 5000, blockers=blockers, next_steps=[])
+    text = render_block("p", state, max_chars=2000).text
+    assert len(_focus_line(text)) > 2000 * 3 // 4
+    assert "Blockers:" not in text
+
 def test_guardrail_labels():
     text = render_block("p", None, [
         _g(1, check_type="push"),

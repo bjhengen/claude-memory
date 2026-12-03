@@ -187,64 +187,76 @@ def _guardrail_section(guardrails, budget: int):
     return [label] + lines, ids, clipped
 
 
-def _state_section(state: StateView | None, budget: int):
-    """Return (lines, clipped)."""
-    if state is None:
-        return [], False
+def _fit(prefix: str, text: str, budget: int) -> tuple[str | None, bool]:
+    """One line of prefix + text using at most budget characters, newline included.
+
+    Returns (line, clipped); line is None when too little room is left to place it.
+    """
+    room = budget - len(prefix) - 1
+    if room >= len(text):
+        return prefix + text, False
+    if room >= _MIN_ITEM_CHARS:
+        return prefix + text[: room - 1] + CLIP, True
+    return None, True
+
+
+def _list_sections(blockers: list[str], next_steps: list[str], budget: int):
+    """Blockers, then next steps, within budget. Return (lines, used, clipped).
+
+    Items are placed in order. The first item that does not fit whole is clipped,
+    or dropped when too little room is left, and everything after it is left out.
+    """
     lines: list[str] = []
     used = 0
     clipped = False
-    stopped = False
-
-    def place(prefix: str, text: str, reserved: int) -> bool:
-        """Place one line; return False when space ran out."""
-        nonlocal used, clipped, stopped
-        room = budget - used - reserved - len(prefix) - 1
-        collapsed = _collapse(text)
-        if not collapsed:
-            return True
-        if room >= len(collapsed):
-            lines.append(prefix + collapsed)
-            used += len(prefix) + len(collapsed) + 1
-            return True
-        clipped = True
-        stopped = True
-        if room >= _MIN_ITEM_CHARS:
-            text_out = collapsed[: room - 1] + CLIP
-            lines.append(prefix + text_out)
-            used += len(prefix) + len(text_out) + 1
-            return False
-        return False
-
-    if _collapse(state.current_focus):
-        place("Focus: ", state.current_focus, 0)
-
-    def section(label: str, items, numbered: bool):
-        nonlocal used
-        items = [i for i in items if _collapse(i)]
+    for label, items, numbered in (("Blockers:", blockers, False),
+                                   ("Next steps:", next_steps, True)):
         if not items:
-            return
-        if stopped:
-            clipped_flag()
-            return
-        lines.append(label)
-        used += len(label) + 1
-        before = len(lines)
+            continue
+        if clipped:          # an earlier item ran out of space
+            break
+        section, section_used = [label], len(label) + 1
         for n, item in enumerate(items, 1):
-            if not place(f"{n}. " if numbered else "- ", item, 0):
-                clipped_flag()
+            line, item_clipped = _fit(f"{n}. " if numbered else "- ", item,
+                                      budget - used - section_used)
+            if line is not None:
+                section.append(line)
+                section_used += len(line) + 1
+            if item_clipped:
+                clipped = True
                 break
-        if len(lines) == before:
-            used -= len(label) + 1
-            lines.pop()
+        if len(section) > 1:  # never a label without an item under it
+            lines += section
+            used += section_used
+    return lines, used, clipped
 
-    def clipped_flag():
-        nonlocal clipped
-        clipped = True
 
-    section("Blockers:", state.blockers or [], False)
-    section("Next steps:", state.next_steps or [], True)
-    return lines, clipped
+def _state_section(state: StateView | None, budget: int):
+    """Return (lines, clipped): focus, blockers, next steps within budget.
+
+    When blockers or next steps exist, focus first takes what it needs up to a
+    third of the budget, the lists fill the rest in order, and whatever the lists
+    leave unused goes back to focus. With no lists, focus may use the whole budget.
+    """
+    if state is None:
+        return [], False
+    focus = _collapse(state.current_focus)
+    blockers = [c for c in map(_collapse, state.blockers or []) if c]
+    next_steps = [c for c in map(_collapse, state.next_steps or []) if c]
+
+    reserved = 0
+    if focus and (blockers or next_steps):
+        first, _ = _fit("Focus: ", focus, budget // 3)
+        reserved = len(first) + 1 if first is not None else 0
+    list_lines, list_used, clipped = _list_sections(blockers, next_steps, budget - reserved)
+
+    lines: list[str] = []
+    if focus:
+        line, focus_clipped = _fit("Focus: ", focus, budget - list_used)
+        clipped = clipped or focus_clipped
+        if line is not None:
+            lines.append(line)
+    return lines + list_lines, clipped
 
 
 def render_block(project_name: str, state: StateView | None,
