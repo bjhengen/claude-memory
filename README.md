@@ -236,6 +236,87 @@ claude mcp add -s user -t http claude-memory https://your-domain.com/mcp \
 claude mcp list
 ```
 
+## Session-start hook
+
+`hooks/session_context_hook.py` is a Claude Code `SessionStart` hook. When a
+session starts, resumes, is cleared or is compacted, it asks the server for the
+`session_context` block for the working folder and adds that block to the
+session as context, so the agent starts with the project's current state
+without calling `get_project` first. The folder is the name of the git
+repository that holds the working directory (a worktree or a subdirectory
+resolves to its repository), or the directory's own name outside git.
+
+It needs `python3` 3.9 or later and nothing else. It reads the server's `url`
+and `Authorization` header from the user-scope registration in `~/.claude.json`,
+the one `claude mcp add -s user` writes in step 4 above, so it uses the
+machine's own token. It cannot use a registration that exists only under a
+project, or an `Authorization` value written as a `${VAR}` reference.
+
+On any failure (no usable registration, a server that is down or slow, a
+non-200 reply, an error result, an empty block) it prints nothing and exits 0.
+A watchdog ends the run after 2 seconds. It does not follow redirects, it
+verifies TLS certificates, and it never prints the bearer or passes it to a
+child process.
+
+**Install.** Copy the script:
+
+```bash
+mkdir -p ~/.claude/hooks
+cp hooks/session_context_hook.py ~/.claude/hooks/claude-memory-session-context.py
+```
+
+Then add this entry to `~/.claude/settings.json`, merging it with any hooks you
+already have. The 5 second `timeout` is only a backstop.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/claude-memory-session-context.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**Verify.** Because the hook is silent on failure, check an install with
+`--check`, from a project folder or with the folder as an argument:
+
+```bash
+python3 ~/.claude/hooks/claude-memory-session-context.py --check
+python3 ~/.claude/hooks/claude-memory-session-context.py --check /path/to/example-api
+```
+
+It prints one line each for the registration (or why it is unusable), the
+folder name it derived, the fetch result (the HTTP status, or `timeout`, `tls`
+and so on) and the block length. It never prints the bearer. It exits 0 when it
+got a block or the folder matches no project, and 1 on any failure.
+
+**Environment switches.**
+
+| Variable | Effect |
+|---|---|
+| `CLAUDE_MEMORY_HOOK=off` | The hook does nothing. |
+| `CLAUDE_MEMORY_SERVER_NAME` | The registration to use, when it is not named `claude-memory`. |
+| `CLAUDE_MEMORY_CONFIG` | The config file to read instead of `~/.claude.json`. |
+
+Set `CLAUDE_MEMORY_HOOK=off` in the environment of unattended, scheduled runs,
+so they neither spend context on the block nor fill the server's retrieval log
+with pushes nobody reads.
+
+**Instruction files.** If a `CLAUDE.md` or similar file tells the agent to call
+`get_project` at the start of every session, relax that rule once the hook is
+installed. Otherwise the push adds to that call instead of replacing it. Calling
+`get_project` when the agent needs more than the block is still right.
+
 ## Repository layout
 
 ```
