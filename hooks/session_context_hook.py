@@ -36,6 +36,7 @@ from typing import List, Optional, Tuple
 DEFAULT_CONFIG_PATH = "~/.claude.json"
 DEFAULT_SERVER_NAME = "claude-memory"
 TOOL_NAME = "session_context"
+BLOCK_PREFIX = "[claude-memory]"   # every session block starts with this
 WATCHDOG_SECONDS = 2.0      # bounds the whole run, including name lookup
 SOCKET_TIMEOUT = 1.5        # bounds each connect and read
 GIT_TIMEOUT = 1.0
@@ -148,11 +149,15 @@ def _parse_result(raw: bytes) -> Tuple[Optional[str], str]:
     text = content[0].get("text")
     if not isinstance(text, str):
         return None, "bad response"
+    if text.strip() and not text.startswith(BLOCK_PREFIX):
+        # Tools in this codebase return errors as success text such as
+        # {"error": ...}; only a real session block is ever printed.
+        return None, "not a session block"
     return text, "200"
 
 
 def fetch_block(url: str, authorization: str, folder: str, timeout: float) -> Tuple[Optional[str], str]:
-    """(text, "200") on a successful tool result (text may be empty), else (None, reason)."""
+    """(text, "200") on a session block or an empty match (text ""), else (None, reason)."""
     try:
         scheme = urllib.parse.urlsplit(url).scheme.lower()
     except ValueError:

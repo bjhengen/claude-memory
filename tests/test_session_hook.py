@@ -238,13 +238,20 @@ def test_old_git_that_echoes_the_flag_is_not_trusted(stub, run_hook, git_repo, t
 
 
 @pytest.mark.parametrize("reply", ["status_401", "status_500", "error_result", "empty_block",
-                                   "not_json", "redirect"])
+                                   "not_json", "redirect", "error_payload"])
 def test_server_side_failures_are_silent(stub, run_hook, git_repo, reply):
     getattr(stub, reply)()
     out = run_hook(cwd=git_repo)
     assert (out.returncode, out.stdout) == (0, "")
     assert out.stderr == ""
     # Exactly one request: silence came from the reply, and no redirect was followed.
+    assert len(stub.requests) == 1
+
+
+def test_text_that_is_not_a_session_block_is_silent(stub, run_hook, git_repo):
+    stub.reply_block("hello from some other tool")
+    out = run_hook(cwd=git_repo)
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
     assert len(stub.requests) == 1
 
 
@@ -357,6 +364,15 @@ def test_check_mode_counts_an_empty_match_as_success(stub, run_check, git_repo):
     out = run_check(git_repo)
     assert out.returncode == 0 and "fetch: 200" in out.stdout.splitlines()
     assert out.stdout.splitlines()[-1].startswith("block: empty")
+
+
+def test_check_mode_reports_an_error_payload_as_a_failure(stub, run_check, git_repo):
+    stub.error_payload()
+    out = run_check(git_repo)
+    assert out.returncode == 1
+    assert "fetch: not a session block" in out.stdout.splitlines()
+    assert out.stdout.splitlines()[-1] == "block: none"
+    assert "test-bearer-123" not in out.stdout and "test-bearer-123" not in out.stderr
 
 
 def test_check_mode_reports_a_missing_directory(stub, run_check, tmp_path):
