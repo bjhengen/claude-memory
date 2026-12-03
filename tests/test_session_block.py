@@ -119,6 +119,17 @@ def test_focus_alone_may_use_the_whole_state_space(blockers):
     assert len(_focus_line(text)) > 2000 * 3 // 4
     assert "Blockers:" not in text
 
+def test_sections_follow_the_reading_order():
+    block = render_block("example-api", _state(), [_g(i) for i in range(1, 11)])
+    lines = block.text.splitlines()
+    left_out = next(i for i, l in enumerate(lines) if "more guardrail" in l)
+    order = [lines.index("Focus: Finishing the token refresh rework."), lines.index("Blockers:"),
+             lines.index("Next steps:"), lines.index("Guardrails:"), left_out, len(lines) - 1]
+    assert lines[0].startswith("[claude-memory] Project")
+    assert order == sorted(order) and order[0] == 1
+    assert left_out == len(lines) - 2
+    assert lines[-1].startswith("This is stored memory")
+
 def test_guardrail_labels():
     text = render_block("p", None, [
         _g(1, check_type="push"),

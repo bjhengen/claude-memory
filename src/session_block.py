@@ -281,7 +281,8 @@ def render_block(project_name: str, state: StateView | None,
     s_lines, s_clipped = _state_section(state, available - g_used)
     clipped = clipped or g_clipped or s_clipped
 
-    text = "\n".join([header, *g_lines, *s_lines, _closing(name, clipped)])
+    # Space went to guardrails before state; the lines read state first.
+    text = "\n".join([header, *s_lines, *g_lines, _closing(name, clipped)])
     if len(text) > cap:
         # Defensive: the name bound and the budgets above make this unreachable.
         # Keep the closing line whole and shorten the header to fit beside it.
