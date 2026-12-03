@@ -199,17 +199,22 @@ Rules for the block:
 - **No state.** A matched project with no state row gets a header saying no state
   is recorded, followed by any guardrails.
 - **Size.** The whole block is at most `SESSION_CONTEXT_MAX_CHARS` characters,
-  default 2,000, and a test asserts no input can exceed it. Space goes first to
+  default 2,000 and never below 600, and a test asserts no input can exceed it. Space goes first to
   the header and the closing line, then to guardrails, then to focus, blockers
   and next steps. Anything clipped ends in an ellipsis, and when anything was
   clipped or left out the closing line says the block was shortened.
 - **Guardrails.** The block shows active guardrails for the project plus global
-  ones, of any check type, up to eight lines. Order is critical before warning,
-  confirmed before unreviewed, then oldest first. At most three unreviewed
-  guardrails are shown. If more exist, one line says how many were left out.
-  Each guardrail is one line: whitespace and line breaks in the description are
-  collapsed and the line is clipped. A check type other than `always` is shown in
+  ones, of any check type, up to eight lines. Confirmed guardrails come before
+  unreviewed ones, so that unreviewed text can never crowd out an approved rule.
+  Within each group critical comes before warning, then oldest first by id. At
+  most three unreviewed guardrails are shown. If any are left out, one line says
+  how many. Each guardrail is one line of at most 200 characters: whitespace and
+  line breaks in the description are collapsed and the line is clipped. Guardrail
+  lines together use at most half of the block. A check type other than `always` is shown in
   the bracket. Guardrails appear in the block only from the second deploy.
+- **One line per item.** Focus, each blocker and each next step are collapsed to
+  a single line in the same way, so stored text cannot start a line of its own
+  or imitate the header.
 - **Closing line.** It says the block is stored memory and names the call that
   returns the full record.
 
@@ -240,7 +245,9 @@ What it does, in order:
    resolves to its repository. Outside git it is the name of `cwd`.
 4. Reads `mcpServers.<name>` from the user's `~/.claude.json`, taking `url` and
    `headers.Authorization` as they stand. `<name>` defaults to `claude-memory`
-   and can be changed with `CLAUDE_MEMORY_SERVER_NAME`.
+   and can be changed with `CLAUDE_MEMORY_SERVER_NAME`. The file path can be
+   changed with `CLAUDE_MEMORY_CONFIG`, which the tests always set so that no
+   test can reach a real registration.
 5. Sends one `tools/call` request for `session_context` to that URL.
 6. If the response is a success with non-empty text, prints it in the documented
    SessionStart form that adds context (`hookSpecificOutput.additionalContext`).
@@ -253,7 +260,8 @@ Requirements:
 - **Bounded.** Total time is at most 2 seconds, with a shorter connect timeout.
   The settings entry gives the hook a 5 second limit as a backstop.
 - **Bearer hygiene.** The bearer never appears in the argument list or
-  environment of any child process, and is never printed or logged.
+  environment of any child process, and is never printed or logged. The hook
+  does not follow redirects, so the bearer cannot be carried to another host.
 - **Certificates are verified.** If the script uses the system `curl` for the
   request, it passes the header through stdin, not the command line. If it uses
   the Python standard library, the builder confirms certificate verification
@@ -309,8 +317,10 @@ otherwise lose the adder on the first edit:
 
 - `created_by_agent` and `created_by_client_id` are set once, on insert, and
   never change. They are the adder.
-- `source_agent`, `source_client_id` and `updated_at` describe the last write to
-  the guardrail's content. Only `add_guardrail` and `update_guardrail` set them.
+- `source_agent` and `source_client_id` describe the last write to the
+  guardrail's content. Only `add_guardrail` and `update_guardrail` set them.
+  `updated_at` is set only by `update_guardrail`, so a row that was never edited
+  has none.
 - Confirming and retiring record their actor in `reviewed_by` and `retired_by`
   and leave the other columns alone.
 
@@ -352,8 +362,8 @@ unreviewed one that says so.
 **Tools**, in a new `guardrails` tool module (`check_guardrails` stays where it
 is):
 
-- `add_guardrail(project, description, severity="warning", check_type="always", file_path=None, pattern=None)`.
-  `project=None` means global. The description is collapsed to a single line and
+- `add_guardrail(description, project=None, severity="warning", check_type="always", file_path=None, pattern=None)`.
+  Leaving `project` out means global. The description is collapsed to a single line and
   must be 10 to 300 characters. Severity is `warning` or `critical`. The check
   type is `always`, or a short lowercase token (letters, digits and
   underscores, at most 50 characters) that must equal the `action` string agents
@@ -368,19 +378,23 @@ is):
 - `retire_guardrail(guardrail_id, reason)`.
 - `confirm_guardrail(guardrail_id)`.
 - `list_guardrails(project=None, state="active")`, where `state` is `active`,
-  `unreviewed`, `confirmed`, `retired` or `all`. It returns the id, project,
+  `unreviewed`, `confirmed`, `retired` or `all`. With a project it returns that
+  project's guardrails plus global ones. Without one it returns all of them. It returns the id, project,
   description, severity, check type, review state, and who added, last edited,
   reviewed or retired each row and when. Any client may call it.
 
 **Read paths.** `get_project` and `check_guardrails` leave out retired rows and
 gain `id` and `reviewed` on each guardrail, plus who last wrote it and when for
-unreviewed ones. Their matching rules do not change.
+unreviewed ones. Their matching rules do not change. `merge_projects` moves the
+merged project's guardrails to the kept project. Today the foreign key's cascade
+deletes them silently.
 
 **Seed script.** The example seed's build-step guardrail becomes scoped to the
 example mobile project, so a fresh install does not start with a build rule on
 every project. Its check types change from `pre_build` and `pre_push` to `build`
 and `push`, which are the action strings `check_guardrails` documents and the
-old values never matched.
+old values never matched. Seed rows are inserted already confirmed, so a fresh
+install does not start with its own examples marked unreviewed.
 
 **The admin entry point.** No
 everyday client holds admin scope, and none should: a session that could confirm
@@ -468,8 +482,8 @@ disposable Postgres with the current schema applied.
   duplicate refusal, retired rows missing from all three read paths, the adder
   surviving later edits, confirm and retire leaving the content stamp alone, and
   the migration being safe to run twice.
-- The admin script: each subcommand against the ASGI app, a non-admin key being
-  refused, and the key never being printed.
+- The admin script: the request each subcommand sends, run against the ASGI
+  app, a non-admin key being refused, and the key never being printed.
 - `tools/list` carries the always-load mark on exactly the seven tools.
 
 ## Documentation
