@@ -346,6 +346,22 @@ def test_child_never_consults_system_proxy_settings(home):
     assert json.loads(out.stdout) == {"no": "*"}
 
 
+@pytest.mark.parametrize("headers", [
+    {"authorization": f"Bearer {BEARER}"},
+    # An exact-case key wins even when a lowercase one comes first.
+    {"authorization": "Bearer wrong-bearer", "Authorization": f"Bearer {BEARER}"},
+], ids=["lowercase", "exact-case-preferred"])
+def test_authorization_header_name_is_case_insensitive(stub, run_hook, git_repo, headers):
+    stub.reply_block("[claude-memory] any case")
+    config = {"mcpServers": {"claude-memory": {"type": "http", "url": stub.url,
+                                               "headers": headers}}}
+    out = run_hook(cwd=git_repo, config=config)
+    assert len(stub.requests) == 1
+    assert stub.requests[0].headers["Authorization"] == f"Bearer {BEARER}"
+    assert json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"] == \
+        "[claude-memory] any case"
+
+
 def test_server_name_override(stub, other_stub, run_hook, git_repo):
     stub.reply_block("[claude-memory] from my-memory")
     config = {"mcpServers": {"claude-memory": _entry(other_stub.url),

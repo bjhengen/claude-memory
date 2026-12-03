@@ -74,6 +74,21 @@ def derive_folder(cwd: str) -> Optional[str]:
 
 # ---- registration -------------------------------------------------------------
 
+def _authorization_header(headers: object) -> object:
+    """The Authorization value from a headers object, matching the name in any case.
+
+    An exact-case "Authorization" key wins when several spellings are present.
+    """
+    if not isinstance(headers, dict):
+        return None
+    if "Authorization" in headers:
+        return headers["Authorization"]
+    for key, value in headers.items():
+        if isinstance(key, str) and key.lower() == "authorization":
+            return value
+    return None
+
+
 def load_registration(config_path: str, server_name: str) -> Tuple[Optional[Tuple[str, str]], str]:
     """((url, authorization), "ok") from top-level mcpServers[server_name], or (None, reason)."""
     try:
@@ -95,8 +110,7 @@ def load_registration(config_path: str, server_name: str) -> Tuple[Optional[Tupl
     url = entry.get("url")
     if not isinstance(url, str) or not url:
         return None, "no url"
-    headers = entry.get("headers")
-    authorization = headers.get("Authorization") if isinstance(headers, dict) else None
+    authorization = _authorization_header(entry.get("headers"))
     if not isinstance(authorization, str) or not authorization:
         return None, "no authorization header"
     if "${" in authorization:
