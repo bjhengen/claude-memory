@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, HTMLResponse, R
 from src.config import DATABASE_URL, OPENAI_API_KEY, ISSUER_URL, security_settings
 from src.auth import MemoryOAuthProvider
 from src import approve_gate
+from src.instructions import INSTRUCTIONS
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -138,6 +139,7 @@ mcp = FastMCP(
     transport_security=security_settings,
     auth=auth_settings,
     auth_server_provider=oauth_provider,
+    instructions=INSTRUCTIONS,
 )
 
 
@@ -328,6 +330,7 @@ import src.tools.mcp_registry  # noqa: E402, F401
 import src.tools.annotations  # noqa: E402, F401
 import src.tools.consolidation  # noqa: E402, F401
 import src.tools.backlog_apply  # noqa: E402, F401
+import src.tools.session_context  # noqa: E402, F401
 
 
 # ============================================

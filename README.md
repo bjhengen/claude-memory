@@ -51,7 +51,7 @@ It has run in production as the author's daily driver since early 2026, accumula
 - **Python 3.11** MCP server built on **FastMCP**, served over HTTP
 - **OpenAI `text-embedding-ada-002`** for embeddings
 - **Docker Compose** behind nginx
-- **58 MCP tools** across 14 functional modules
+- **59 MCP tools** across 14 functional modules
 
 ### Multi-agent identity (v6)
 
@@ -62,7 +62,7 @@ Authentication resolves a caller to an identity in this order:
 
 Every write tool stamps `source_agent` (e.g. `claude`, `codex`) and `source_client_id` onto the row. Shared-metadata writes are last-writer-wins; owned-content updates/retires enforce **rule-b** (an agent may only mutate its own content unless it holds `admin` scope). Cross-agent pairs are skipped by the consolidation pipeline, so two agents writing in different voices on the same topic are never silently merged.
 
-## The 58 tools
+## The 59 tools
 
 Grouped by surface (full table below):
 
@@ -70,7 +70,7 @@ Grouped by surface (full table below):
 |------|-------|
 | **Search & retrieval** | `search`, `search_lessons`, `find_context` |
 | **Lessons & patterns** | `log_lesson`, `log_pattern`, `update_lesson`, `retire_lesson`, `rate_lesson` |
-| **Projects** | `get_project`, `list_projects`, `add_project`, `update_project_state`, per-project `CLAUDE.md` storage, `merge_projects` |
+| **Projects** | `get_project`, `session_context`, `list_projects`, `add_project`, `update_project_state`, per-project `CLAUDE.md` storage, `merge_projects` |
 | **Sessions & journal** | `start_session`/`end_session`, `write_journal`/`read_journal` |
 | **Infrastructure** | `get_connectivity`, `list_machines`/`add_machine`, `add_container` |
 | **Codified context (v3)** | agent specs, spec documents, MCP server/tool registry, `suggest_agent` |
@@ -79,7 +79,7 @@ Grouped by surface (full table below):
 | **Admin & access (v6)** | `check_guardrails`, `get_permissions`, `list_clients`, `get_client_health` |
 
 <details>
-<summary><b>Full tool reference (all 58)</b></summary>
+<summary><b>Full tool reference (all 59)</b></summary>
 
 ### Search & retrieval
 | Tool | Description |
@@ -101,6 +101,7 @@ Grouped by surface (full table below):
 | Tool | Description |
 |------|-------------|
 | `get_project` | Full project context (state, files, approaches) |
+| `session_context` | Short state block for a folder; called by session-start hooks (agents normally use `get_project`) |
 | `list_projects` | List all projects |
 | `add_project` | Register a new project |
 | `update_project_state` | Update focus/blockers/next_steps |
@@ -235,6 +236,92 @@ claude mcp add -s user -t http claude-memory https://your-domain.com/mcp \
 claude mcp list
 ```
 
+## Session-start hook
+
+`hooks/session_context_hook.py` is a Claude Code `SessionStart` hook. When a
+session starts, resumes, is cleared or is compacted, it asks the server for the
+`session_context` block for the working folder and adds that block to the
+session as context, so the agent starts with the project's current state
+without calling `get_project` first. The folder is the name of the git
+repository that holds the working directory (a worktree or a subdirectory
+resolves to its repository), or the directory's own name outside git.
+
+It needs `python3` 3.9 or later and nothing else. It reads the server's `url`
+and `Authorization` header from the user-scope registration in `~/.claude.json`,
+the one `claude mcp add -s user` writes in step 4 above, so it uses the
+machine's own token. It cannot use a registration that exists only under a
+project, or an `Authorization` value written as a `${VAR}` reference.
+
+On any failure (no usable registration, a server that is down or slow, a
+non-200 reply, an error result, a reply that is not a session block, an empty
+block) it prints nothing and exits 0. The whole run is bounded at 2 seconds. It
+does not follow redirects, it verifies TLS certificates, and it never prints
+the bearer or passes it to a child process.
+
+**Install.** Copy the script:
+
+```bash
+mkdir -p ~/.claude/hooks
+cp hooks/session_context_hook.py ~/.claude/hooks/claude-memory-session-context.py
+```
+
+Then add this entry to `~/.claude/settings.json`, merging it with any hooks you
+already have. The 5 second `timeout` is only a backstop.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/claude-memory-session-context.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**Verify.** Because the hook is silent on failure, check an install with
+`--check`, from a project folder or with the folder as an argument:
+
+```bash
+python3 ~/.claude/hooks/claude-memory-session-context.py --check
+python3 ~/.claude/hooks/claude-memory-session-context.py --check /path/to/example-api
+```
+
+It prints one line each for the registration (or why it is unusable), the
+folder name it derived, the fetch result (the HTTP status, or `timeout`, `tls`
+and so on) and the block length. It never prints the bearer. It exits 0 when it
+got a block or the folder matches no project, and 1 on any failure.
+
+If `--check` shows `fetch: tls` against a server that works elsewhere, that
+Python install has no usable certificate store (the python.org installers for
+macOS ship an "Install Certificates" step), so run that step or use another
+`python3`.
+
+**Environment switches.**
+
+| Variable | Effect |
+|---|---|
+| `CLAUDE_MEMORY_HOOK=off` | The hook does nothing. |
+| `CLAUDE_MEMORY_SERVER_NAME` | The registration to use, when it is not named `claude-memory`. |
+| `CLAUDE_MEMORY_CONFIG` | The config file to read instead of `~/.claude.json`. |
+
+Set `CLAUDE_MEMORY_HOOK=off` in the environment of unattended, scheduled runs,
+so they neither spend context on the block nor fill the server's retrieval log
+with pushes nobody reads.
+
+**Instruction files.** If a `CLAUDE.md` or similar file tells the agent to call
+`get_project` at the start of every session, relax that rule once the hook is
+installed. Otherwise the push adds to that call instead of replacing it. Calling
+`get_project` when the agent needs more than the block is still right.
+
 ## Repository layout
 
 ```
@@ -247,7 +334,7 @@ claude-memory/
 │   ├── identity.py      v6 identity resolver (api_keys / OAuth)
 │   ├── auth.py          OAuth provider + token validation
 │   ├── consolidation/   v5 consolidation pipeline
-│   └── tools/           14 tool modules, 58 MCP tools
+│   └── tools/           14 tool modules, 59 MCP tools
 ├── tests/         pytest suite (identity, rule-b, migration, …)
 ├── deploy.sh · docker-compose.yml · Dockerfile · nginx-snippet.conf
 ```
